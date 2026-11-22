@@ -1,0 +1,47 @@
+name: PulseBox S3 OIDC Deploy
+
+run-name: PulseBox ${{ inputs.action_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      action_id:
+        description: 'PulseBox Action Execution ID'
+        required: true
+        type: string
+
+concurrency:
+  group: pulsebox-deploy
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy Static Site to S3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4.1.7
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4.0.2
+        with:
+          role-to-assume: ${{ vars.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          audience: sts.amazonaws.com
+
+      - name: Build Distribution Artifacts
+        env:
+          ACTION_ID: ${{ inputs.action_id }}
+        run: |
+          mkdir -p dist
+          cp -r src/* dist/
+          echo "{\"deployed_at\":\"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\",\"action_id\":\"$ACTION_ID\",\"commit\":\"${{ github.sha }}\"}" > dist/meta.json
+
+      - name: Sync Artifacts to S3
+        run: |
+          BUCKET="${{ vars.S3_BUCKET_NAME }}"
+          aws s3 sync dist/ s3://${BUCKET} --delete

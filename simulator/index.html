@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PulseBox Touchscreen Simulator (Phase 2)</title>
+  <link rel="stylesheet" href="simulator.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-badge">ESP32 (ESP32-D0WD-V3)</span>
+      <h1>PulseBox Simulator</h1>
+      <span class="brand-subtitle">320x240 Pixel-Art Touchscreen</span>
+    </div>
+    <div class="header-status">
+      <div id="conn-status-badge" class="status-badge standalone">
+        <span class="dot"></span> Standalone
+      </div>
+    </div>
+  </header>
+
+  <div class="main-container">
+    <!-- Center Screen Viewport -->
+    <section class="device-viewport-section">
+      <div class="device-frame">
+        <div class="device-bezel">
+          <!-- Strictly 320x240 logical canvas scaled 2x in CSS with pixelated rendering -->
+          <canvas id="screen" width="320" height="240"></canvas>
+        </div>
+        <div class="device-caption">
+          <span>Physical Target: ESP32 (ESP32-D0WD-V3) + 320x240 ILI9341 SPI TFT</span>
+          <span>•</span>
+          <span>Touch: Resistive (XPT2046)</span>
+        </div>
+        <div class="gesture-hint-bar">
+          <div class="gesture-hint"><span class="kbd-hint">Drag &gt; 45px</span> Swipe Carousel</div>
+          <div class="gesture-hint"><span class="kbd-hint">Click &lt; 300ms</span> Tap Focus</div>
+          <div class="gesture-hint"><span class="kbd-hint">Hold 2.0s</span> Action Trigger</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Developer Control Panel (Outside 320x240 Area) -->
+    <aside class="dev-panel">
+      <!-- Mode & Project Selector -->
+      <div class="panel-card">
+        <h2>Simulation Mode</h2>
+        <div class="control-row">
+          <label for="mode-select">Operation Mode</label>
+          <select id="mode-select" class="form-select">
+            <option value="STANDALONE">Standalone Mode (No Backend)</option>
+            <option value="CONNECTED">WebSocket Connected (ws://localhost:5000)</option>
+          </select>
+        </div>
+        <div class="control-row">
+          <label for="project-select">Active Project Card</label>
+          <select id="project-select" class="form-select"></select>
+        </div>
+        <div class="btn-group">
+          <button id="btn-prev" class="btn">◀ Prev Card</button>
+          <button id="btn-next" class="btn">Next Card ▶</button>
+        </div>
+      </div>
+
+      <!-- State & Look Overrides -->
+      <div class="panel-card">
+        <h2>Live Look &amp; State Overrides</h2>
+        <div class="control-row">
+          <label for="override-mood">Mascot Mood</label>
+          <select id="override-mood" class="form-select">
+            <option value="AUTO">Auto (from project state)</option>
+            <option value="HAPPY">HAPPY (Green / Nominal)</option>
+            <option value="CAUTIOUS">CAUTIOUS (Amber / Warning)</option>
+            <option value="PANIC">PANIC (Red / Failed CI)</option>
+            <option value="SLEEPING">SLEEPING (Grey / Idle)</option>
+          </select>
+        </div>
+
+        <div class="control-row">
+          <label for="override-status">Status Backdrop</label>
+          <select id="override-status" class="form-select">
+            <option value="AUTO">Auto (from project state)</option>
+            <option value="GREEN">GREEN (#166534)</option>
+            <option value="AMBER">AMBER (#854d0e)</option>
+            <option value="RED">RED (#991b1b)</option>
+            <option value="NO_CI">NO_CI Slate (#334155)</option>
+          </select>
+        </div>
+
+        <div class="control-row">
+          <label for="override-type">Project Type &amp; Action Slots</label>
+          <select id="override-type" class="form-select">
+            <option value="AUTO">Auto (from project state)</option>
+            <option value="GITHUB_AWS">GITHUB_AWS (Git Push + AWS Deploy)</option>
+            <option value="GITHUB_ONLY">GITHUB_ONLY (Git Push only; 0 AWS slots)</option>
+            <option value="VIEW_ONLY">VIEW_ONLY (Lock icon only; 0 action slots)</option>
+          </select>
+        </div>
+
+        <div class="control-row">
+          <label for="override-cost">Monthly Cost ($)</label>
+          <input id="override-cost" type="number" class="form-input" placeholder="e.g. 78">
+        </div>
+
+        <div class="control-row inline">
+          <label for="toggle-offline">Force Offline ("!" Flashing Indicator)</label>
+          <label class="switch">
+            <input type="checkbox" id="toggle-offline">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="control-row inline">
+          <label for="toggle-stale">Force Stale (Yellow Dot Indicator)</label>
+          <label class="switch">
+            <input type="checkbox" id="toggle-stale">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Hardware Display Budget Inspector -->
+      <div class="panel-card">
+        <h2>Hardware Display Budget</h2>
+        <div class="budget-meter">
+          <div class="budget-stat">
+            <div id="budget-texts" class="budget-val">3 / 5</div>
+            <div class="budget-lbl">Text Strings (Max 5)</div>
+          </div>
+          <div class="budget-stat">
+            <div id="budget-primitives" class="budget-val">22 / 48</div>
+            <div class="budget-lbl">Primitives (Max 48)</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- WebSocket & Pairing Inspector -->
+      <div class="panel-card">
+        <h2>WebSocket &amp; Pairing</h2>
+        <div class="control-row">
+          <label for="ws-url">Device WebSocket Endpoint</label>
+          <input id="ws-url" type="text" class="form-input" value="ws://localhost:5000/ws/device">
+        </div>
+        <div class="btn-group">
+          <button id="btn-connect-ws" class="btn primary" disabled>Connect</button>
+          <button id="btn-clear-token" class="btn">Clear Token</button>
+        </div>
+
+        <div id="pairing-info" class="pairing-box">
+          <div class="pairing-header">UNPAIRED DEVICE DETECTED</div>
+          <div class="pairing-row">
+            <span class="pairing-code" id="pairing-code-display">849201</span>
+            <button id="btn-approve" class="btn primary btn-approve">Approve Pairing</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gesture & Event Activity Log -->
+      <div class="panel-card">
+        <h2>Touch &amp; Event Stream</h2>
+        <div id="log-stream" class="log-stream"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="sprites.js"></script>
+  <script src="gesture.js"></script>
+  <script src="renderer.js"></script>
+  <script src="card_renderer.js"></script>
+  <script src="simulator.js"></script>
+</body>
+</html>

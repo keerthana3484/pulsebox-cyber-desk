@@ -1,0 +1,115 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  PulseBox Desk - Phase 8: Keyless AWS OIDC IAM Federated Role & S3 Infrastructure.
+  Pinned strictly to exact repository and deploy ref with minimal scoped S3 permissions.
+
+Parameters:
+  GitHubOrg:
+    Type: String
+    Description: 'Exact GitHub Organization or username owning the repository.'
+
+  GitHubRepo:
+    Type: String
+    Description: 'Exact repository name (no wildcards).'
+
+  DeployRef:
+    Type: String
+    Default: 'refs/heads/deploy/pulsebox'
+    Description: 'Exact deploy ref pinned for OIDC assumption.'
+
+  ProjectTagValue:
+    Type: String
+    Default: 'PulseBox'
+    Description: 'Value for the Project cost allocation tag.'
+
+  CreateOIDCProvider:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 'Set to true only if this AWS account does not already have an OIDC provider for token.actions.githubusercontent.com.'
+
+Conditions:
+  CreateOIDC: !Equals [!Ref CreateOIDCProvider, 'true']
+
+Resources:
+  GitHubOIDCProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOIDC
+    Properties:
+      Url: 'https://token.actions.githubusercontent.com'
+      ClientIdList:
+        - 'sts.amazonaws.com'
+      ThumbprintList:
+        - '6938fd4d98bab03faadb97b34396831e3780aea1'
+
+  PulseBoxSampleBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'pulsebox-sample-s3-${AWS::AccountId}-${AWS::Region}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+        - Key: 'ManagedBy'
+          Value: 'PulseBoxDesk'
+
+  PulseBoxGitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'PulseBoxGitHubDeployRole-${AWS::Region}'
+      MaxSessionDuration: 3600
+      Description: 'Federated keyless role assumed by GitHub Actions to deploy static site to S3.'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateOIDC
+                - !GetAtt GitHubOIDCProvider.Arn
+                - !Sub 'arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: 'sts:AssumeRoleWithWebIdentity'
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com'
+                'token.actions.githubusercontent.com:sub': !Sub 'repo:${GitHubOrg}/${GitHubRepo}:${DeployRef}'
+      Policies:
+        - PolicyName: 'PulseBoxS3ScopedDeployPolicy'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: 'S3BucketList'
+                Effect: Allow
+                Action:
+                  - 's3:ListBucket'
+                Resource: !GetAtt PulseBoxSampleBucket.Arn
+              - Sid: 'S3SyncObjectWrite'
+                Effect: Allow
+                Action:
+                  - 's3:PutObject'
+                  - 's3:DeleteObject'
+                Resource: !Sub '${PulseBoxSampleBucket.Arn}/*'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+Outputs:
+  RoleArn:
+    Description: 'ARN of IAM Role for GitHub Actions (configure as AWS_OIDC_ROLE_ARN repo variable)'
+    Value: !GetAtt PulseBoxGitHubDeployRole.Arn
+
+  BucketName:
+    Description: 'Name of the created S3 deployment bucket (configure as S3_BUCKET_NAME repo variable)'
+    Value: !Ref PulseBoxSampleBucket
+
+  BucketArn:
+    Description: 'ARN of the created S3 deployment bucket'
+    Value: !GetAtt PulseBoxSampleBucket.Arn

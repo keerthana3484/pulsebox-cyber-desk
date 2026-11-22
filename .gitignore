@@ -1,0 +1,54 @@
+# Environment & secrets
+.env
+*.env
+.env.*
+!.env.example
+projects.json
+!projects.example.json
+firmware/src/secrets.h
+secrets.h
+!firmware/src/secrets.example.h
+
+# Data directory
+data/
+
+# Archived legacy code
+_old/
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+env/
+
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Build outputs
+build/
+dist/
+out/
+.pio/
+*.bin
+*.elf
+*.hex
+
+# Agent
+agent/config.json
+agent/*.log
+agent/logs/
+*.log
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

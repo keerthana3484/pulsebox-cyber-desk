@@ -1,0 +1,16 @@
+# .gitleaks.toml
+# Gitleaks security scanner configuration for PulseBox Desk.
+#
+# Allowlist policy:
+# Allowlist only synthetic test fixtures/tokens within backend/tests/ (used strictly
+# by unit tests for negative testing, authentication checks, and mock providers)
+# and placeholder text within .env.example (safe configuration documentation template).
+# Nothing broader is allowlisted; all production code, infrastructure files, agent code,
+# and firmware remain strictly governed by all Gitleaks secret detection rules.
+
+[allowlist]
+description = "Allowlist synthetic test tokens in backend/tests/ and documentation placeholders in .env.example"
+paths = [
+    '''^backend/tests/.*''',
+    '''^\.env\.example$''',
+]

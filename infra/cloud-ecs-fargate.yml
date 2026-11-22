@@ -1,0 +1,411 @@
+AWSTemplateFormatVersion: '2010-09-09'
+# NOTE: This CloudFormation template is PARKED AND UNSUPPORTED.
+# ECS Fargate + ALB costs approximately $35/month when idle, exceeding hobbyist budget targets.
+Description: >
+  [PARKED / UNSUPPORTED] PulseBox Desk - Phase 10: AWS ECS Fargate & Application Load Balancer Deployment.
+  NOTE: This template is parked and unsupported because running an Application Load Balancer
+  and ECS Fargate container costs approximately $35/month even when idle.
+  Provides a dedicated VPC, ALB with TLS (ACM) termination, HTTP->HTTPS redirect,
+  private ECS Fargate service, CloudWatch log group, and Project cost allocation tags.
+
+Parameters:
+  ProjectTagValue:
+    Type: String
+    Default: 'PulseBox'
+    Description: 'Value for the Project cost allocation tag.'
+
+  CertificateArn:
+    Type: String
+    Description: 'ARN of the AWS Certificate Manager (ACM) TLS certificate for HTTPS/WSS.'
+
+  AdminPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 12
+    Description: 'Administrator console password (must be at least 12 characters).'
+
+  AgentToken:
+    Type: String
+    NoEcho: true
+    Description: 'Outbound laptop agent authentication token (required, no default).'
+
+  GitHubReadToken:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: 'Scoped read-only GitHub personal access token (optional if USE_MOCKS=true).'
+
+  GitHubAuthor:
+    Type: String
+    Default: ''
+    Description: 'GitHub username to filter contribution streaks and PR reviews.'
+
+  GitHubRepoOwner:
+    Type: String
+    Default: ''
+    Description: 'GitHub repository owner.'
+
+  GitHubRepoName:
+    Type: String
+    Default: ''
+    Description: 'GitHub repository name.'
+
+  UseMocks:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 'Use mock telemetry providers (true) or real GitHub/AWS providers (false).'
+
+  AllowedHosts:
+    Type: String
+    Default: ''
+    Description: 'Comma-separated list of allowed hostnames (e.g. pulsebox.yourdomain.com).'
+
+  ContainerImage:
+    Type: String
+    Description: 'ECR container image URI (e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com/pulsebox-backend:latest).'
+
+Resources:
+  # ----------------------------------------------------------------------------
+  # Networking: VPC, Subnets, Internet Gateway & Routing
+  # ----------------------------------------------------------------------------
+  PulseBoxVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: '10.0.0.0/16'
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: 'Name'
+          Value: 'pulsebox-vpc'
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: 'Name'
+          Value: 'pulsebox-igw'
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  VPCGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref PulseBoxVPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref PulseBoxVPC
+      CidrBlock: '10.0.1.0/24'
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: 'Name'
+          Value: 'pulsebox-public-subnet-1'
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref PulseBoxVPC
+      CidrBlock: '10.0.2.0/24'
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: 'Name'
+          Value: 'pulsebox-public-subnet-2'
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref PulseBoxVPC
+      Tags:
+        - Key: 'Name'
+          Value: 'pulsebox-public-rt'
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VPCGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: '0.0.0.0/0'
+      GatewayId: !Ref InternetGateway
+
+  Subnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet1
+      RouteTableId: !Ref PublicRouteTable
+
+  Subnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet2
+      RouteTableId: !Ref PublicRouteTable
+
+  # ----------------------------------------------------------------------------
+  # Security Groups
+  # ----------------------------------------------------------------------------
+  ALBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: 'Allow HTTP and HTTPS ingress from internet to ALB'
+      VpcId: !Ref PulseBoxVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: '0.0.0.0/0'
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: '0.0.0.0/0'
+      Tags:
+        - Key: 'Name'
+          Value: 'pulsebox-alb-sg'
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  ECSSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: 'Allow ingress strictly from Application Load Balancer'
+      VpcId: !Ref PulseBoxVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5000
+          ToPort: 5000
+          SourceSecurityGroupId: !Ref ALBSecurityGroup
+      Tags:
+        - Key: 'Name'
+          Value: 'pulsebox-ecs-sg'
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  # ----------------------------------------------------------------------------
+  # Application Load Balancer & Listeners
+  # ----------------------------------------------------------------------------
+  ApplicationLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: 'pulsebox-alb'
+      Scheme: internet-facing
+      Type: application
+      Subnets:
+        - !Ref PublicSubnet1
+        - !Ref PublicSubnet2
+      SecurityGroups:
+        - !Ref ALBSecurityGroup
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  ALBTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: 'pulsebox-tg'
+      Port: 5000
+      Protocol: HTTP
+      VpcId: !Ref PulseBoxVPC
+      TargetType: ip
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: '/health'
+      HealthCheckIntervalSeconds: 15
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes:
+        - Key: 'stickiness.enabled'
+          Value: 'true'
+        - Key: 'stickiness.type'
+          Value: 'lb_cookie'
+        - Key: 'stickiness.lb_cookie.duration_seconds'
+          Value: '86400'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  HTTPListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            StatusCode: 'HTTP_301'
+
+  HTTPSListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref ALBTargetGroup
+
+  # ----------------------------------------------------------------------------
+  # ECS Cluster & Task Definition
+  # ----------------------------------------------------------------------------
+  ECSCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: 'pulsebox-cluster'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  CloudWatchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: '/ecs/pulsebox-backend'
+      RetentionInDays: 14
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  ECSTaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'pulsebox-ecs-execution-role-${AWS::Region}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: 'ecs-tasks.amazonaws.com'
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  ECSTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'pulsebox-ecs-task-role-${AWS::Region}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: 'ecs-tasks.amazonaws.com'
+            Action: 'sts:AssumeRole'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  ECSTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: 'pulsebox-task'
+      Cpu: '256'
+      Memory: '512'
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      ExecutionRoleArn: !GetAtt ECSTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt ECSTaskRole.Arn
+      ContainerDefinitions:
+        - Name: 'pulsebox-backend'
+          Image: !Ref ContainerImage
+          Essential: true
+          PortMappings:
+            - ContainerPort: 5000
+              Protocol: tcp
+          Environment:
+            - Name: 'CLOUD_MODE'
+              Value: 'true'
+            - Name: 'PORT'
+              Value: '5000'
+            - Name: 'ADMIN_PORT'
+              Value: '5000'
+            - Name: 'ADMIN_PASSWORD'
+              Value: !Ref AdminPassword
+            - Name: 'AGENT_TOKEN'
+              Value: !Ref AgentToken
+            - Name: 'GITHUB_READ_TOKEN'
+              Value: !Ref GitHubReadToken
+            - Name: 'GITHUB_AUTHOR'
+              Value: !Ref GitHubAuthor
+            - Name: 'GITHUB_REPO_OWNER'
+              Value: !Ref GitHubRepoOwner
+            - Name: 'GITHUB_REPO_NAME'
+              Value: !Ref GitHubRepoName
+            - Name: 'USE_MOCKS'
+              Value: !Ref UseMocks
+            - Name: 'ALLOWED_HOSTS'
+              Value: !Ref AllowedHosts
+            - Name: 'COOKIE_SECURE'
+              Value: 'true'
+            - Name: 'IN_DOCKER'
+              Value: 'true'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref CloudWatchLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: 'pulsebox'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  ECSService:
+    Type: AWS::ECS::Service
+    DependsOn: HTTPSListener
+    Properties:
+      ServiceName: 'pulsebox-service'
+      Cluster: !Ref ECSCluster
+      TaskDefinition: !Ref ECSTaskDefinition
+      LaunchType: FARGATE
+      DesiredCount: 1
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          Subnets:
+            - !Ref PublicSubnet1
+            - !Ref PublicSubnet2
+          SecurityGroups:
+            - !Ref ECSSecurityGroup
+          AssignPublicIp: ENABLED
+      LoadBalancers:
+        - TargetGroupArn: !Ref ALBTargetGroup
+          ContainerName: 'pulsebox-backend'
+          ContainerPort: 5000
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+Outputs:
+  LoadBalancerDNS:
+    Description: 'Public DNS hostname of the Application Load Balancer'
+    Value: !GetAtt ApplicationLoadBalancer.DNSName
+
+  HTTPSUrl:
+    Description: 'HTTPS root endpoint (point your DNS CNAME to LoadBalancerDNS)'
+    Value: !Sub 'https://${ApplicationLoadBalancer.DNSName}/'
+
+  DeviceWebSocketUrl:
+    Description: 'WSS WebSocket endpoint for ESP32 Desk Device'
+    Value: !Sub 'wss://${ApplicationLoadBalancer.DNSName}/ws/device'
+
+  AgentWebSocketUrl:
+    Description: 'WSS WebSocket endpoint for Laptop Agent'
+    Value: !Sub 'wss://${ApplicationLoadBalancer.DNSName}/ws/agent'

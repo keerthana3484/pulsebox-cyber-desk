@@ -1,0 +1,40 @@
+[
+  {
+    "id": "core-api",
+    "name": "Core API",
+    "repo": "pulsebox/core-api",
+    "default_branch": "main",
+    "type": "GITHUB_AWS",
+    "monthly_budget": 120.0,
+    "deploy_workflow_file": "deploy.yml",
+    "aws_cost_tag": "Project=PulseBoxCore"
+  },
+  {
+    "id": "web-portal",
+    "name": "Web Portal",
+    "repo": "pulsebox/web-portal",
+    "default_branch": "main",
+    "type": "GITHUB_AWS",
+    "monthly_budget": 110.0,
+    "deploy_workflow_file": "release.yml",
+    "aws_cost_tag": "Project=PulseBoxWeb"
+  },
+  {
+    "id": "auth-srv",
+    "name": "Auth Service",
+    "repo": "pulsebox/auth-srv",
+    "default_branch": "main",
+    "type": "GITHUB_ONLY",
+    "monthly_budget": 0.0,
+    "aws_cost_tag": "Project=PulseBoxAuth"
+  },
+  {
+    "id": "docs-wiki",
+    "name": "Docs Wiki",
+    "repo": "pulsebox/docs-wiki",
+    "default_branch": "main",
+    "type": "VIEW_ONLY",
+    "monthly_budget": 25.0,
+    "aws_cost_tag": "Project=PulseBoxDocs"
+  }
+]

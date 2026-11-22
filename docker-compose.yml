@@ -1,0 +1,23 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pulsebox-backend
+    ports:
+      - "${PORT:-5000}:5000"
+      - "127.0.0.1:${ADMIN_PORT:-5001}:5001"
+    environment:
+      - PORT=5000
+      - ADMIN_PORT=5001
+      - USE_MOCKS=${USE_MOCKS:-true}
+      - MDNS_NAME=${MDNS_NAME:-pulsebox}
+      - DATA_DIR=/app/data
+      - SECRET_KEY=${SECRET_KEY:-pulsebox_dev_secret_key}
+      - IN_DOCKER=true
+    volumes:
+      - pulsebox_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  pulsebox_data:

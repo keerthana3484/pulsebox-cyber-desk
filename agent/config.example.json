@@ -1,0 +1,23 @@
+{
+  "backend_url": "ws://127.0.0.1:5001/ws/agent",
+  "agent_token": "<configure_agent_token_here>",
+  "idle_threshold_seconds": 300,
+  "snapshot_uncommitted": false,
+  "poll_interval_seconds": 5,
+  "heartbeat_interval_seconds": 10,
+  "log_file": "agent.log",
+  "projects": {
+    "core-api": {
+      "path": "C:/repos/core-api",
+      "expected_remote": "pulsebox/core-api"
+    },
+    "web-portal": {
+      "path": "C:/repos/web-portal",
+      "expected_remote": "pulsebox/web-portal"
+    },
+    "auth-srv": {
+      "path": "C:/repos/auth-srv",
+      "expected_remote": "pulsebox/auth-srv"
+    }
+  }
+}

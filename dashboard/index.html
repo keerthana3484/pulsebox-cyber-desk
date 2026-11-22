@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PulseBox Desk — Local Admin Dashboard</title>
+  <meta name="description" content="Local admin console for PulseBox Desk IoT appliance: pairing approval, token revocation, project config, failure inspector, and cache controls.">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <!-- 1. Authentication Screen (when not logged in) -->
+  <div id="login-screen" class="login-container" style="display: none;">
+    <div class="login-card">
+      <div class="login-header">
+        <div class="retro-badge">PULSEBOX DESK</div>
+        <h2>Local Admin Console</h2>
+        <p class="login-subtitle">127.0.0.1:5001 · Localhost Restricted</p>
+      </div>
+
+      <form id="login-form" onsubmit="event.preventDefault(); handleLogin();">
+        <div class="form-group">
+          <label for="admin-password-input">Administrator Password</label>
+          <input 
+            type="password" 
+            id="admin-password-input" 
+            placeholder="Enter ADMIN_PASSWORD" 
+            autocomplete="current-password" 
+            required 
+          />
+          <div id="login-error-msg" class="field-error-text" style="display: none;"></div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block" id="btn-login-submit">
+          Log In to Console
+        </button>
+      </form>
+
+      <div class="login-footer">
+        <span class="security-dot"></span> Protected by PBKDF2 hashing, session cookie, and rate-limiting lockout.
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Authenticated Dashboard Application -->
+  <div id="app-container" class="app-layout" style="display: none;">
+    <!-- Top Bar -->
+    <header class="top-header">
+      <div class="brand">
+        <div class="logo-box">
+          <span class="lcd-glyph">📟</span>
+        </div>
+        <div class="brand-text">
+          <h1>PULSEBOX DESK</h1>
+          <span class="sub-brand">LOCAL ADMIN CONSOLE <span class="port-tag">127.0.0.1:5001</span></span>
+        </div>
+      </div>
+
+      <div class="header-badges">
+        <div class="status-pill status-online" id="connection-status-pill">
+          <span class="indicator-dot"></span>
+          <span id="connection-status-text">CONNECTED</span>
+        </div>
+        <div class="status-pill env-pill">
+          <span class="env-icon">🛡️</span>
+          <span>LOCALHOST ONLY</span>
+        </div>
+        <div class="clock-display" id="system-clock">--:--:--</div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-logout" onclick="handleLogout()">
+          Log Out
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs: Overview, Projects, Devices, Activity -->
+    <nav class="nav-tabs" role="tablist">
+      <button class="tab-btn active" role="tab" aria-selected="true" data-page="page-overview" id="nav-btn-overview">
+        <span class="tab-icon">📊</span> Overview
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-page="page-projects" id="nav-btn-projects">
+        <span class="tab-icon">⚙️</span> Projects
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-page="page-devices" id="nav-btn-devices">
+        <span class="tab-icon">📲</span> Devices
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-page="page-activity" id="nav-btn-activity">
+        <span class="tab-icon">📋</span> Activity
+      </button>
+    </nav>
+
+    <!-- PAGE 1: OVERVIEW -->
+    <main class="page-content active" id="page-overview">
+      <!-- Status Strip -->
+      <section class="overview-grid" aria-label="System Status">
+        <!-- Device Connectivity Tile -->
+        <div class="panel-card tile-card">
+          <div class="tile-header">
+            <span class="tile-title">Hardware Device</span>
+            <span class="tile-icon">📟</span>
+          </div>
+          <div class="tile-main-val" id="overview-device-status">Disconnected</div>
+          <div class="tile-meta" id="overview-device-meta">Last seen: Never</div>
+        </div>
+
+        <!-- Agent Status Tile -->
+        <div class="panel-card tile-card">
+          <div class="tile-header">
+            <span class="tile-title">Laptop Agent</span>
+            <span class="tile-icon">💻</span>
+          </div>
+          <div class="tile-main-val" id="overview-agent-status">Offline</div>
+          <div class="tile-meta" id="overview-agent-meta">Channel: /ws/agent</div>
+        </div>
+
+        <!-- GitHub Provider Status Tile -->
+        <div class="panel-card tile-card">
+          <div class="tile-header">
+            <span class="tile-title">GitHub Provider</span>
+            <span class="tile-icon">🐙</span>
+          </div>
+          <div class="tile-main-val" id="overview-github-status">Healthy</div>
+          <div class="tile-meta" id="overview-github-meta">Rate limit: -- · Mock Mode</div>
+        </div>
+
+        <!-- Telemetry Mode Tile -->
+        <div class="panel-card tile-card">
+          <div class="tile-header">
+            <span class="tile-title">Telemetry Mode</span>
+            <span class="tile-icon">⚡</span>
+          </div>
+          <div class="tile-main-val" id="overview-mode-label">Mock Mode</div>
+          <div class="tile-meta">USE_MOCKS=True · In-Memory</div>
+        </div>
+      </section>
+
+      <!-- Project Health Tiles Grid -->
+      <section class="section-block">
+        <div class="section-header">
+          <div>
+            <h2>Project Health Tiles</h2>
+            <p class="section-desc">Compact glanceable state of all monitored repository projects.</p>
+          </div>
+          <span class="retro-badge" id="overview-projects-count">0 Projects</span>
+        </div>
+        <div class="project-tiles-grid" id="overview-projects-grid">
+          <div class="empty-state">Loading project health tiles...</div>
+        </div>
+      </section>
+
+      <!-- Cost Cache Controls Section -->
+      <section class="section-block">
+        <div class="panel-card">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2>Telemetry & AWS Cost Cache Controls</h2>
+              <p class="panel-desc">Cached monthly cost per project, cache age, API call counters, and provider refresh controls.</p>
+            </div>
+            <div class="cache-badge-group">
+              <span class="retro-badge badge-warning" id="cache-mock-indicator">MOCK DATA</span>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-refresh-cache" onclick="triggerCostRefresh()">
+                🔄 Refresh AWS Costs
+              </button>
+            </div>
+          </div>
+
+          <!-- Duplicate Cost Tag Warnings Banner -->
+          <div id="cost-tag-warnings-banner" class="alert-box alert-warning" style="display:none; margin-bottom: 1rem;"></div>
+
+          <div class="cache-metrics-row">
+            <div class="cache-stat-box">
+              <span class="cache-stat-label">Source</span>
+              <span class="cache-stat-val" id="cost-source-val">MOCK</span>
+            </div>
+            <div class="cache-stat-box">
+              <span class="cache-stat-label">Last Fetched</span>
+              <span class="cache-stat-val" id="cost-last-fetched-val" style="font-size: 0.9rem;">Never</span>
+            </div>
+            <div class="cache-stat-box">
+              <span class="cache-stat-label">Cache Age / TTL</span>
+              <span class="cache-stat-val" id="cost-age-ttl-val">0h / 12h</span>
+            </div>
+            <div class="cache-stat-box">
+              <span class="cache-stat-label">Stale State</span>
+              <span class="cache-stat-val" id="cost-stale-state-val">Fresh</span>
+            </div>
+            <div class="cache-stat-box">
+              <span class="cache-stat-label">API Calls (Mo)</span>
+              <span class="cache-stat-val" id="cost-api-calls-val">0</span>
+            </div>
+            <div class="cache-stat-box">
+              <span class="cache-stat-label">Est. Charge</span>
+              <span class="cache-stat-val" id="cost-est-charge-val">$0.00</span>
+            </div>
+          </div>
+
+          <div class="table-responsive mt-4">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Monthly Spend</th>
+                  <th>Monthly Budget</th>
+                  <th>Spend / Cap Ratio</th>
+                  <th>Provider Origin</th>
+                </tr>
+              </thead>
+              <tbody id="overview-cache-costs-tbody">
+                <tr><td colspan="5" class="text-center">Loading cached cost data...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- PAGE 2: PROJECTS -->
+    <section class="page-content" id="page-projects">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>Tracked Projects Configuration</h2>
+            <p class="panel-desc">Projects loaded from <code>projects.json</code>. Writes are atomic with automatic timestamped backup and live backend reload.</p>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-open-add-project" onclick="openAddProjectModal()">
+              + Add Project
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="loadProjects()">
+              🔄 Reload
+            </button>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table" id="projects-table">
+            <thead>
+              <tr>
+                <th>Project ID & Display Name</th>
+                <th>Repository & Branch</th>
+                <th>Project Type</th>
+                <th>Monthly Budget ($)</th>
+                <th>AWS Cost Tag</th>
+                <th>Deploy Workflow</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="projects-table-body">
+              <tr>
+                <td colspan="7" class="text-center">Loading project configurations...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel-footer-info">
+          <div class="badge-legend">
+            <span class="legend-item"><span class="badge badge-view">VIEW_ONLY</span> Read-only telemetry</span>
+            <span class="legend-item"><span class="badge badge-github">GITHUB_ONLY</span> Telemetry + Git Push</span>
+            <span class="legend-item"><span class="badge badge-aws">GITHUB_AWS</span> Telemetry + Git Push + AWS Deploy</span>
+          </div>
+          <div class="char-limit-note">
+            <span>Display Name limit: <strong>14 characters</strong> (enforced for 320x240 LCD peripheral)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 3: DEVICES -->
+    <section class="page-content" id="page-devices">
+      <div class="grid-two-col">
+        <!-- Quick Pairing Box -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2>Approve Pending Pairing</h2>
+              <p class="panel-desc">Enter the 6-digit PIN displayed on the hardware screen or simulator.</p>
+            </div>
+            <span class="retro-badge">5-Min PIN TTL</span>
+          </div>
+
+          <form id="pairing-form" onsubmit="event.preventDefault(); handleApprovePairing();">
+            <div class="form-group">
+              <label for="pairing-code-input">6-Digit Device PIN</label>
+              <div class="pin-input-wrap">
+                <input 
+                  type="text" 
+                  id="pairing-code-input" 
+                  placeholder="e.g. 123456" 
+                  maxlength="6" 
+                  pattern="[0-9]{6}" 
+                  autocomplete="off" 
+                  required
+                />
+                <button type="submit" class="btn btn-primary" id="btn-approve-pairing">
+                  Approve Device
+                </button>
+              </div>
+              <small class="helper-text">Enter the 6-digit code shown on the device screen.</small>
+            </div>
+          </form>
+
+          <!-- Pending Pairings Live Watcher -->
+          <div class="pending-codes-box mt-4">
+            <div class="pending-codes-header">
+              <span class="pulse-ring"></span>
+              <h3>Devices Waiting for Approval</h3>
+            </div>
+            <div id="pending-codes-list" class="pending-codes-list">
+              <div class="empty-state-sm">No devices currently requesting pairing.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pairing Info & Security Info -->
+        <div class="panel-card">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2>Device Security Model</h2>
+              <p class="panel-desc">Token generation and peripheral isolation.</p>
+            </div>
+            <span class="retro-badge">SHA-256 Storage</span>
+          </div>
+
+          <ul class="security-rules-list">
+            <li>
+              <span class="bullet-icon">🔒</span>
+              <div>
+                <strong>Hashed Token In-Memory & On-Disk</strong>
+                <p>PulseBox saves device tokens only as SHA-256 hashes. Dashboard never displays full tokens or hashes.</p>
+              </div>
+            </li>
+            <li>
+              <span class="bullet-icon">⚡</span>
+              <div>
+                <strong>Instant Connection Termination</strong>
+                <p>Revoking a device token immediately severs the active WebSocket connection to that peripheral.</p>
+              </div>
+            </li>
+            <li>
+              <span class="bullet-icon">🛡️</span>
+              <div>
+                <strong>Localhost-Only Admin Boundary</strong>
+                <p>Admin endpoints are strictly bound to 127.0.0.1, blocking external LAN exposure.</p>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Paired Devices Table -->
+      <div class="panel-card mt-6">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>Paired Devices</h2>
+            <p class="panel-desc">Active authorized device tokens identified by safe 8-character prefix.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="loadTokens()">
+            🔄 Refresh Devices
+          </button>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table" id="tokens-table">
+            <thead>
+              <tr>
+                <th>Token Prefix</th>
+                <th>Storage Security</th>
+                <th>Issued At</th>
+                <th>Connection Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tokens-table-body">
+              <tr>
+                <td colspan="5" class="text-center">Loading paired devices...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 4: ACTIVITY -->
+    <section class="page-content" id="page-activity">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>Action Audit Log</h2>
+            <p class="panel-desc">Append-only audit trail of all git pushes, deployments, and configuration updates.</p>
+          </div>
+          <div class="audit-filters-bar">
+            <select id="audit-filter-project" class="filter-select" onchange="loadAuditLog()">
+              <option value="">All Projects</option>
+            </select>
+            <select id="audit-filter-action" class="filter-select" onchange="loadAuditLog()">
+              <option value="">All Actions</option>
+              <option value="GIT_PUSH">GIT_PUSH</option>
+              <option value="AWS_DEPLOY">AWS_DEPLOY</option>
+              <option value="CONFIG_CHANGE">CONFIG_CHANGE</option>
+            </select>
+            <select id="audit-filter-result" class="filter-select" onchange="loadAuditLog()">
+              <option value="">All Results</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="FAILED">Failed</option>
+              <option value="REJECTED">Rejected</option>
+              <option value="DISARMED">Disarmed</option>
+            </select>
+            <input type="date" id="audit-filter-date" class="filter-date" onchange="loadAuditLog()" />
+            <button type="button" class="btn btn-ghost btn-sm" onclick="loadAuditLog()">
+              🔄 Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table" id="audit-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Action ID</th>
+                <th>Project</th>
+                <th>Action Type</th>
+                <th>Result</th>
+                <th>Device Token</th>
+                <th>Failure Inspector</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body">
+              <tr>
+                <td colspan="7" class="text-center">Loading audit log entries...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar" id="audit-pagination">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-audit-prev" onclick="prevAuditPage()" disabled>Previous</button>
+          <span class="pagination-info" id="audit-page-info">Showing 0 of 0</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-audit-next" onclick="nextAuditPage()" disabled>Next</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Failure Inspector Drawer -->
+    <div class="inspector-overlay" id="inspector-overlay" onclick="closeInspector()"></div>
+    <aside class="inspector-drawer" id="inspector-drawer" aria-labelledby="inspector-title" aria-modal="true" role="dialog">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <div class="drawer-tag" id="inspector-action-type">ACTION INSPECTOR</div>
+          <h2 id="inspector-title">Action Diagnostic Details</h2>
+          <span class="drawer-sub" id="inspector-action-id">Action ID: --</span>
+        </div>
+        <button type="button" class="btn-close" aria-label="Close Inspector" onclick="closeInspector()">✕</button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="status-summary-card" id="inspector-status-card">
+          <div class="status-big-icon" id="inspector-status-icon">⚠️</div>
+          <div class="status-big-details">
+            <div class="status-label" id="inspector-result-label">FAILED</div>
+            <div class="status-machine-code" id="inspector-step-name">Step: action_dispatch</div>
+          </div>
+        </div>
+
+        <div class="drawer-section">
+          <h3>Execution Metadata</h3>
+          <div class="metadata-grid">
+            <div class="meta-item">
+              <span class="meta-label">Project:</span>
+              <span class="meta-value" id="inspector-project">--</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Timestamp:</span>
+              <span class="meta-value" id="inspector-timestamp">--</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Device Token:</span>
+              <span class="meta-value" id="inspector-token-prefix">--</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">State Transitions:</span>
+              <span class="meta-value" id="inspector-transitions">--</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="drawer-section">
+          <div class="code-header">
+            <h3>Failure Inspector Diagnostics & Stack Trace</h3>
+            <button type="button" class="btn btn-ghost btn-xs" onclick="copyDiagnosticReport()">
+              📋 Copy Diagnostics
+            </button>
+          </div>
+          <div class="code-block-wrap">
+            <pre><code id="inspector-error-detail" class="json-code">// No diagnostic errors reported.</code></pre>
+          </div>
+          <p class="inspector-note">
+            ℹ️ <em>Verbose failure traces live strictly in this Localhost Admin Console. The minimal 320x240 peripheral screen shows only concise status icons.</em>
+          </p>
+        </div>
+      </div>
+
+      <div class="drawer-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeInspector()">Close Inspector</button>
+      </div>
+    </aside>
+
+    <!-- Add/Edit Project Modal -->
+    <div class="modal-overlay" id="project-modal" style="display: none;">
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <h3 id="project-modal-title">Add New Project</h3>
+          <button type="button" class="btn-close" onclick="closeProjectModal()">✕</button>
+        </div>
+        <form id="project-form" onsubmit="event.preventDefault(); handleSaveProject();">
+          <div class="form-grid">
+            <div class="form-group" id="group-project-id">
+              <label for="proj-id-input">Project ID (slug) *</label>
+              <input type="text" id="proj-id-input" placeholder="e.g. auth-service" required />
+              <div id="err-id" class="field-error-text"></div>
+            </div>
+
+            <div class="form-group" id="group-project-name">
+              <label for="proj-name-input">Display Name (max 14 chars) *</label>
+              <input type="text" id="proj-name-input" maxlength="14" placeholder="e.g. Auth Service" required />
+              <div id="err-name" class="field-error-text"></div>
+              <small class="helper-text"><span id="proj-name-count">0</span>/14 characters</small>
+            </div>
+
+            <div class="form-group" id="group-project-repo">
+              <label for="proj-repo-input">Repository (owner/repo) *</label>
+              <input type="text" id="proj-repo-input" placeholder="e.g. octocat/auth-service" required />
+              <div id="err-repo" class="field-error-text"></div>
+            </div>
+
+            <div class="form-group" id="group-project-branch">
+              <label for="proj-branch-input">Default Branch *</label>
+              <input type="text" id="proj-branch-input" placeholder="main" value="main" required />
+              <div id="err-default_branch" class="field-error-text"></div>
+            </div>
+
+            <div class="form-group" id="group-project-type">
+              <label for="proj-type-input">Project Type *</label>
+              <select id="proj-type-input" required>
+                <option value="VIEW_ONLY">VIEW_ONLY (Telemetry only)</option>
+                <option value="GITHUB_ONLY">GITHUB_ONLY (Telemetry + Git Push)</option>
+                <option value="GITHUB_AWS">GITHUB_AWS (Telemetry + Git Push + AWS Deploy)</option>
+              </select>
+              <div id="err-type" class="field-error-text"></div>
+            </div>
+
+            <div class="form-group" id="group-project-budget">
+              <label for="proj-budget-input">Monthly Budget ($) *</label>
+              <input type="number" step="0.01" min="0" id="proj-budget-input" placeholder="100.00" required />
+              <div id="err-monthly_budget" class="field-error-text"></div>
+            </div>
+
+            <div class="form-group" id="group-project-awstag">
+              <label for="proj-awstag-input">AWS Cost Tag</label>
+              <input type="text" id="proj-awstag-input" placeholder="Project=PulseBox" value="Project=PulseBox" />
+              <div id="err-aws_cost_tag" class="field-error-text"></div>
+            </div>
+
+            <div class="form-group" id="group-project-workflow">
+              <label for="proj-workflow-input">Deploy Workflow File</label>
+              <input type="text" id="proj-workflow-input" placeholder="deploy.yml (optional)" />
+              <div id="err-deploy_workflow_file" class="field-error-text"></div>
+            </div>
+          </div>
+
+          <div class="modal-actions mt-4">
+            <button type="button" class="btn btn-ghost" onclick="closeProjectModal()">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-project">Save Project</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Confirmation Dialog for GITHUB_AWS Upgrade -->
+    <div class="modal-overlay" id="aws-confirm-modal" style="display: none;">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span class="modal-icon">⚠️</span>
+          <h3>Confirm AWS Deploy Permission</h3>
+        </div>
+        <p class="modal-text">
+          Upgrading this project to <strong>GITHUB_AWS</strong> will enable the hardware device to trigger live <strong>AWS Cloud Deployments</strong> with a physical press.
+        </p>
+        <p class="modal-text text-dim">
+          Are you sure you want to grant AWS deployment capability to this project?
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeAwsConfirmModal(false)">Cancel</button>
+          <button type="button" class="btn btn-danger" id="btn-confirm-aws-upgrade" onclick="closeAwsConfirmModal(true)">
+            Confirm AWS Permission
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Revoke Device Token Modal -->
+    <div class="modal-overlay" id="revoke-modal" style="display: none;">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span class="modal-icon">⚠️</span>
+          <h3>Revoke Device Token</h3>
+        </div>
+        <p class="modal-text">
+          Are you sure you want to revoke device token <code id="revoke-target-token-id">--</code>?
+        </p>
+        <p class="modal-text text-dim">
+          The physical hardware connection will be closed immediately. The device will require re-pairing with a new 6-digit PIN.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeRevokeModal()">Cancel</button>
+          <button type="button" class="btn btn-danger" id="btn-confirm-revoke" onclick="executeRevokeToken()">
+            Revoke Connection
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete Project Confirmation Modal -->
+    <div class="modal-overlay" id="delete-project-modal" style="display: none;">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span class="modal-icon">🗑️</span>
+          <h3>Delete Project</h3>
+        </div>
+        <p class="modal-text">
+          Are you sure you want to delete project <strong id="delete-target-project-id">--</strong>?
+        </p>
+        <p class="modal-text text-dim">
+          This will remove it from <code>projects.json</code> (with an automated timestamped backup).
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeDeleteProjectModal()">Cancel</button>
+          <button type="button" class="btn btn-danger" id="btn-confirm-delete-project" onclick="executeDeleteProject()">
+            Delete Project
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script src="dashboard.js"></script>
+</body>
+</html>

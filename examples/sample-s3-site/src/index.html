@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PulseBox Desk — Sample Static Site</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card-bg: #0f172a;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent-cyan: #38bdf8;
+      --accent-emerald: #10b981;
+      --accent-amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 560px;
+      width: 100%;
+      padding: 32px;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent-cyan);
+      border: 1px solid var(--accent-cyan);
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 24px; margin-bottom: 8px; font-weight: 700; }
+    p { color: var(--text-muted); font-size: 14px; line-height: 1.6; margin-bottom: 20px; }
+    .meta-box {
+      background: rgba(0, 0, 0, 0.3);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      font-family: monospace;
+      font-size: 13px;
+      color: var(--accent-emerald);
+    }
+    .meta-row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+    .meta-row:last-child { margin-bottom: 0; }
+    .tag { color: var(--accent-amber); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">PulseBox Desk — Phase 8 Demo</div>
+    <h1>Keyless S3 Static Site Deployment</h1>
+    <p>This static site is deployed keylessly from GitHub Actions using AWS OpenID Connect (OIDC) identity federation upon confirmation from the PulseBox desk appliance.</p>
+    
+    <div class="meta-box">
+      <div class="meta-row"><span>Deployment Mode:</span><span>Keyless AWS OIDC</span></div>
+      <div class="meta-row"><span>Workflow Trigger:</span><span>workflow_dispatch ONLY</span></div>
+      <div class="meta-row"><span>Cost Allocation Tag:</span><span class="tag">Project=PulseBox</span></div>
+      <div class="meta-row"><span>Storage Target:</span><span>Amazon S3 (Private)</span></div>
+    </div>
+  </div>
+</body>
+</html>

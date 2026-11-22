@@ -1,0 +1,259 @@
+AWSTemplateFormatVersion: '2010-09-09'
+# NOTE: This CloudFormation template is PARKED AND UNSUPPORTED.
+# AWS App Runner lacks native support for persistent WebSockets required for the real-time ESP32/agent protocol.
+Description: >
+  [PARKED / UNSUPPORTED] PulseBox Desk - Phase 10: AWS App Runner Cloud Backend Deployment.
+  NOTE: This template is parked and unsupported because AWS App Runner lacks persistent
+  WebSocket connection support required by PulseBox device and agent streams.
+  Provisions an ECR repository, App Runner IAM access roles, and an App Runner service
+  with automatic TLS, health checks, and dashboard security.
+
+Parameters:
+  ProjectTagValue:
+    Type: String
+    Default: 'PulseBox'
+    Description: 'Value for the Project cost allocation tag.'
+
+  AdminPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 12
+    Description: 'Administrator console password (must be at least 12 characters).'
+
+  AgentToken:
+    Type: String
+    NoEcho: true
+    Description: 'Outbound laptop agent authentication token (required, no default).'
+
+  GitHubReadToken:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: 'Scoped read-only GitHub personal access token (optional if USE_MOCKS=true).'
+
+  GitHubAuthor:
+    Type: String
+    Default: ''
+    Description: 'GitHub username to filter contribution streaks and PR reviews.'
+
+  GitHubRepoOwner:
+    Type: String
+    Default: ''
+    Description: 'GitHub repository owner.'
+
+  GitHubRepoName:
+    Type: String
+    Default: ''
+    Description: 'GitHub repository name.'
+
+  UseMocks:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 'Use mock telemetry providers (true) or real GitHub/AWS providers (false).'
+
+  AllowedHosts:
+    Type: String
+    Default: '*.awsapprunner.com'
+    Description: 'Comma-separated list of allowed host patterns for DNS rebinding protection.'
+
+  Cpu:
+    Type: String
+    Default: '0.25 vCPU'
+    AllowedValues:
+      - '0.25 vCPU'
+      - '0.5 vCPU'
+      - '1 vCPU'
+    Description: 'CPU allocated for the App Runner container instance.'
+
+  Memory:
+    Type: String
+    Default: '0.5 GB'
+    AllowedValues:
+      - '0.5 GB'
+      - '1 GB'
+      - '2 GB'
+    Description: 'Memory allocated for the App Runner container instance.'
+
+Resources:
+  PulseBoxECRRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: 'pulsebox-backend'
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Retain only the 5 most recent container images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 5
+                },
+                "action": {
+                  "type": "expire"
+                }
+              }
+            ]
+          }
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  AppRunnerAccessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'pulsebox-apprunner-access-role-${AWS::Region}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: 'build.apprunner.amazonaws.com'
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  AppRunnerInstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'pulsebox-apprunner-instance-role-${AWS::Region}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: 'tasks.apprunner.amazonaws.com'
+            Action: 'sts:AssumeRole'
+      Policies:
+        - PolicyName: PulseBoxAppRunnerLoggingPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - 'logs:CreateLogGroup'
+                  - 'logs:CreateLogStream'
+                  - 'logs:PutLogEvents'
+                  - 'logs:DescribeLogStreams'
+                Resource: 'arn:aws:logs:*:*:*'
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  AppRunnerAutoScalingConfig:
+    Type: AWS::AppRunner::AutoScalingConfigurationAssociation
+    Properties:
+      AutoScalingConfigurationArn: !GetAtt AutoScalingConfig.AutoScalingConfigurationArn
+      ServiceArn: !GetAtt PulseBoxAppRunnerService.ServiceArn
+
+  AutoScalingConfig:
+    Type: AWS::AppRunner::VpcIngressConnection
+    DeletionPolicy: Delete
+    Properties:
+      IngressVpcConfiguration:
+        VpcId: !Ref AWS::NoValue
+      ServiceArn: !Ref AWS::NoValue
+    Metadata:
+      Comment: 'VpcIngressConnection placeholder if private ingress is requested'
+    Condition: FalseCondition
+
+  PulseBoxAutoScalingConfig:
+    Type: AWS::AppRunner::AutoScalingConfiguration
+    Properties:
+      AutoScalingConfigurationName: 'pulsebox-autoscaling'
+      MaxConcurrency: 100
+      MaxSize: 2
+      MinSize: 1
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+  PulseBoxAppRunnerService:
+    Type: AWS::AppRunner::Service
+    Properties:
+      ServiceName: 'pulsebox-backend'
+      SourceConfiguration:
+        AuthenticationConfiguration:
+          AccessRoleArn: !GetAtt AppRunnerAccessRole.Arn
+        AutoDeploymentsEnabled: true
+        ImageRepository:
+          ImageIdentifier: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/pulsebox-backend:latest'
+          ImageRepositoryType: ECR
+          ImageConfiguration:
+            Port: '5000'
+            RuntimeEnvironmentVariables:
+              - Name: 'CLOUD_MODE'
+                Value: 'true'
+              - Name: 'PORT'
+                Value: '5000'
+              - Name: 'ADMIN_PORT'
+                Value: '5000'
+              - Name: 'ADMIN_PASSWORD'
+                Value: !Ref AdminPassword
+              - Name: 'AGENT_TOKEN'
+                Value: !Ref AgentToken
+              - Name: 'GITHUB_READ_TOKEN'
+                Value: !Ref GitHubReadToken
+              - Name: 'GITHUB_AUTHOR'
+                Value: !Ref GitHubAuthor
+              - Name: 'GITHUB_REPO_OWNER'
+                Value: !Ref GitHubRepoOwner
+              - Name: 'GITHUB_REPO_NAME'
+                Value: !Ref GitHubRepoName
+              - Name: 'USE_MOCKS'
+                Value: !Ref UseMocks
+              - Name: 'ALLOWED_HOSTS'
+                Value: !Ref AllowedHosts
+              - Name: 'COOKIE_SECURE'
+                Value: 'true'
+              - Name: 'IN_DOCKER'
+                Value: 'true'
+      InstanceConfiguration:
+        Cpu: !Ref Cpu
+        Memory: !Ref Memory
+        InstanceRoleArn: !GetAtt AppRunnerInstanceRole.Arn
+      HealthCheckConfiguration:
+        Protocol: HTTP
+        Path: '/health'
+        Interval: 10
+        Timeout: 5
+        HealthyThreshold: 1
+        UnhealthyThreshold: 3
+      AutoScalingConfigurationArn: !GetAtt PulseBoxAutoScalingConfig.AutoScalingConfigurationArn
+      Tags:
+        - Key: 'Project'
+          Value: !Ref ProjectTagValue
+
+Conditions:
+  FalseCondition: !Equals ['true', 'false']
+
+Outputs:
+  ServiceUrl:
+    Description: 'Public TLS URL of the PulseBox App Runner Service'
+    Value: !Sub 'https://${PulseBoxAppRunnerService.ServiceUrl}'
+
+  DeviceWebSocketUrl:
+    Description: 'WSS WebSocket endpoint for ESP32 Desk Device'
+    Value: !Sub 'wss://${PulseBoxAppRunnerService.ServiceUrl}/ws/device'
+
+  AgentWebSocketUrl:
+    Description: 'WSS WebSocket endpoint for Laptop Agent'
+    Value: !Sub 'wss://${PulseBoxAppRunnerService.ServiceUrl}/ws/agent'
+
+  AdminDashboardUrl:
+    Description: 'Web control console with password login'
+    Value: !Sub 'https://${PulseBoxAppRunnerService.ServiceUrl}/'
+
+  ECRRepositoryUri:
+    Description: 'Push container images to this repository'
+    Value: !GetAtt PulseBoxECRRepository.RepositoryUri
